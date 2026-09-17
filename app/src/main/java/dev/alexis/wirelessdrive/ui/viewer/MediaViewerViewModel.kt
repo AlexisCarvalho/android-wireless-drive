@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import dev.alexis.wirelessdrive.data.Media
 import dev.alexis.wirelessdrive.data.SessionManager
 import dev.alexis.wirelessdrive.data.TokenManager
+import dev.alexis.wirelessdrive.data.UpdateMediaRequest
 import dev.alexis.wirelessdrive.network.ApiConfig
 import dev.alexis.wirelessdrive.network.ApiService
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +38,9 @@ data class MediaViewerUiState(
     // Needed because the resolved URI can
     // be textually identical to the previous one, so UI code that keys off the
     // URI alone wouldn't notice anything changed.
-    val playbackRefreshVersion: Int = 0
+    val playbackRefreshVersion: Int = 0,
+    val isPerformingMediaAction: Boolean = false,
+    val actionMessage: String? = null
 )
 
 class MediaViewerViewModel(
@@ -332,6 +335,155 @@ class MediaViewerViewModel(
      */
     fun invalidateMediaList() {
         cachedMedias = null
+    }
+
+    fun generateThumbnail() {
+        val media = _uiState.value.media ?: return
+        if (_uiState.value.isPerformingMediaAction) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPerformingMediaAction = true) }
+
+            try {
+                val response = apiService.generateThumbnail(media.id)
+                val body = response.body()
+
+                if (!response.isSuccessful || body == null) {
+                    if (sessionManager.handleAuthFailure(response.code())) {
+                        return@launch
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isPerformingMediaAction = false,
+                            actionMessage = "Não foi possível gerar o thumbnail"
+                        )
+                    }
+                    return@launch
+                }
+
+                updateCachedMedia(media.id) { it.copy(thumbnail = body.thumbnail) }
+
+                _uiState.update {
+                    it.copy(
+                        isPerformingMediaAction = false,
+                        actionMessage = "Thumbnail gerado"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isPerformingMediaAction = false,
+                        actionMessage = "Erro ao gerar thumbnail: ${e.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteThumbnail() {
+        val media = _uiState.value.media ?: return
+        if (_uiState.value.isPerformingMediaAction) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPerformingMediaAction = true) }
+
+            try {
+                val response = apiService.deleteThumbnail(media.id)
+
+                if (!response.isSuccessful) {
+                    if (sessionManager.handleAuthFailure(response.code())) {
+                        return@launch
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isPerformingMediaAction = false,
+                            actionMessage = "Não foi possível excluir o thumbnail"
+                        )
+                    }
+                    return@launch
+                }
+
+                updateCachedMedia(media.id) { it.copy(thumbnail = null) }
+
+                _uiState.update {
+                    it.copy(
+                        isPerformingMediaAction = false,
+                        actionMessage = "Thumbnail excluído"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isPerformingMediaAction = false,
+                        actionMessage = "Erro ao excluir thumbnail: ${e.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateMediaTitle(title: String) {
+        val media = _uiState.value.media ?: return
+        val trimmedTitle = title.trim()
+        if (trimmedTitle.isEmpty() || _uiState.value.isPerformingMediaAction) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPerformingMediaAction = true) }
+
+            try {
+                val response = apiService.updateMedia(
+                    id = media.id,
+                    request = UpdateMediaRequest(title = trimmedTitle)
+                )
+
+                if (!response.isSuccessful) {
+                    if (sessionManager.handleAuthFailure(response.code())) {
+                        return@launch
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isPerformingMediaAction = false,
+                            actionMessage = "Não foi possível editar o título"
+                        )
+                    }
+                    return@launch
+                }
+
+                updateCachedMedia(media.id) { it.copy(title = trimmedTitle) }
+
+                _uiState.update {
+                    it.copy(
+                        isPerformingMediaAction = false,
+                        actionMessage = "Título atualizado"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isPerformingMediaAction = false,
+                        actionMessage = "Erro ao editar título: ${e.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun consumeActionMessage() {
+        _uiState.update { it.copy(actionMessage = null) }
+    }
+
+    private fun updateCachedMedia(id: Int, transform: (Media) -> Media) {
+        cachedMedias = cachedMedias?.map { if (it.id == id) transform(it) else it }
+        availableMedias = availableMedias.map { if (it.id == id) transform(it) else it }
+
+        _uiState.update { state ->
+            val currentMedia = state.media
+            if (currentMedia?.id != id) return@update state
+            state.copy(
+                media = transform(currentMedia),
+                playlist = state.playlist.map { if (it.id == id) transform(it) else it }
+            )
+        }
     }
 
     private suspend fun resolvePlaybackUri(mediaId: Int): Uri {

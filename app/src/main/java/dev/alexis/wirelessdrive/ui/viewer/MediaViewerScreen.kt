@@ -30,19 +30,25 @@ import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PauseCircleFilled
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOn
 import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -108,6 +114,11 @@ fun MediaViewerScreen(
     var autoplayEnabled by remember { mutableStateOf(false) }
     var shuffleEnabled by remember { mutableStateOf(false) }
 
+    var showMediaMenu by remember { mutableStateOf(false) }
+    var showEditTitleDialog by remember { mutableStateOf(false) }
+    var showDeleteThumbnailDialog by remember { mutableStateOf(false) }
+    var editingTitle by remember { mutableStateOf("") }
+
     LaunchedEffect(showHeader, controlsVersion) {
 
         if (!showHeader)
@@ -117,6 +128,12 @@ fun MediaViewerScreen(
 
         showHeader = false
 
+    }
+
+    LaunchedEffect(uiState.actionMessage) {
+        if (uiState.actionMessage == null) return@LaunchedEffect
+        delay(2500)
+        viewModel.consumeActionMessage()
     }
 
     val videoPlayer =
@@ -268,7 +285,6 @@ fun MediaViewerScreen(
             uiState.imageBytes != null -> {
                 val canGoToPrevious by rememberUpdatedState(uiState.canGoToPrevious)
                 val canGoToNext by rememberUpdatedState(uiState.canGoToNext)
-
                 AsyncImage(
                     model = uiState.imageBytes,
                     contentDescription = uiState.media?.title,
@@ -348,6 +364,15 @@ fun MediaViewerScreen(
                 onNextClick = handleNextClick,
                 onUserInteraction = {
                     controlsVersion++
+                },
+                menuExpanded = showMediaMenu,
+                onMenuExpandedChange = { showMediaMenu = it },
+                actionInProgress = uiState.isPerformingMediaAction,
+                onGenerateThumbnail = { viewModel.generateThumbnail() },
+                onDeleteThumbnailClick = { showDeleteThumbnailDialog = true },
+                onEditTitleClick = {
+                    editingTitle = uiState.media?.title.orEmpty()
+                    showEditTitleDialog = true
                 }
             )
 
@@ -371,6 +396,15 @@ fun MediaViewerScreen(
                 onNextClick = { player.seekToNextMediaItem() },
                 onUserInteraction = {
                     controlsVersion++
+                },
+                menuExpanded = showMediaMenu,
+                onMenuExpandedChange = { showMediaMenu = it },
+                actionInProgress = uiState.isPerformingMediaAction,
+                onGenerateThumbnail = { viewModel.generateThumbnail() },
+                onDeleteThumbnailClick = { showDeleteThumbnailDialog = true },
+                onEditTitleClick = {
+                    editingTitle = uiState.media?.title.orEmpty()
+                    showEditTitleDialog = true
                 }
             )
 
@@ -381,9 +415,87 @@ fun MediaViewerScreen(
             ImageOverlay(
                 title = uiState.media?.title.orEmpty(),
                 visible = showHeader,
-                onBackClick = handleBackClick
+                onBackClick = handleBackClick,
+                menuExpanded = showMediaMenu,
+                onMenuExpandedChange = { showMediaMenu = it },
+                actionInProgress = uiState.isPerformingMediaAction,
+                onGenerateThumbnail = { viewModel.generateThumbnail() },
+                onDeleteThumbnailClick = { showDeleteThumbnailDialog = true },
+                onEditTitleClick = {
+                    editingTitle = uiState.media?.title.orEmpty()
+                    showEditTitleDialog = true
+                }
             )
 
+        }
+
+        if (uiState.actionMessage != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(24.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = .75f))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = uiState.actionMessage.orEmpty(),
+                    color = Color.White
+                )
+            }
+        }
+
+        if (showEditTitleDialog) {
+            AlertDialog(
+                onDismissRequest = { showEditTitleDialog = false },
+                title = { Text("Editar título") },
+                text = {
+                    OutlinedTextField(
+                        value = editingTitle,
+                        onValueChange = { editingTitle = it },
+                        label = { Text("Título") },
+                        singleLine = true
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.updateMediaTitle(editingTitle)
+                            showEditTitleDialog = false
+                        }
+                    ) {
+                        Text("Salvar")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEditTitleDialog = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+
+        if (showDeleteThumbnailDialog) {
+            AlertDialog(
+                onDismissRequest = { showDeleteThumbnailDialog = false },
+                title = { Text("Excluir thumbnail") },
+                text = { Text("Deseja remover o thumbnail deste arquivo?") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.deleteThumbnail()
+                            showDeleteThumbnailDialog = false
+                        }
+                    ) {
+                        Text("Excluir")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteThumbnailDialog = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
         }
     }
 }
@@ -407,7 +519,13 @@ private fun formatTime(ms: Long): String {
 private fun ImageOverlay(
     title: String,
     visible: Boolean,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    menuExpanded: Boolean,
+    onMenuExpandedChange: (Boolean) -> Unit,
+    actionInProgress: Boolean,
+    onGenerateThumbnail: () -> Unit,
+    onDeleteThumbnailClick: () -> Unit,
+    onEditTitleClick: () -> Unit
 ) {
 
     Box(
@@ -448,12 +566,82 @@ private fun ImageOverlay(
                 Text(
                     text = title,
                     color = Color.White,
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                MediaActionsMenu(
+                    expanded = menuExpanded,
+                    onExpandedChange = onMenuExpandedChange,
+                    actionInProgress = actionInProgress,
+                    onGenerateThumbnail = onGenerateThumbnail,
+                    onDeleteThumbnailClick = onDeleteThumbnailClick,
+                    onEditTitleClick = onEditTitleClick
                 )
 
             }
         }
     }
+}
+
+@Composable
+private fun MediaActionsMenu(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    actionInProgress: Boolean,
+    onGenerateThumbnail: () -> Unit,
+    onDeleteThumbnailClick: () -> Unit,
+    onEditTitleClick: () -> Unit
+) {
+
+    Box {
+
+        IconButton(
+            onClick = { onExpandedChange(true) },
+            enabled = !actionInProgress
+        ) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "Mais opções",
+                tint = Color.White
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandedChange(false) }
+        ) {
+
+            DropdownMenuItem(
+                text = { Text("Gerar thumbnail") },
+                onClick = {
+                    onGenerateThumbnail()
+                    onExpandedChange(false)
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Deletar thumbnail") },
+                onClick = {
+                    onDeleteThumbnailClick()
+                    onExpandedChange(false)
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Editar título") },
+                onClick = {
+                    onEditTitleClick()
+                    onExpandedChange(false)
+                }
+            )
+
+        }
+
+    }
+
 }
 
 @Composable
@@ -471,7 +659,13 @@ private fun PlayerOverlay(
     onToggleShuffle: () -> Unit,
     onPreviousClick: () -> Unit,
     onNextClick: () -> Unit,
-    onUserInteraction: () -> Unit
+    onUserInteraction: () -> Unit,
+    menuExpanded: Boolean,
+    onMenuExpandedChange: (Boolean) -> Unit,
+    actionInProgress: Boolean,
+    onGenerateThumbnail: () -> Unit,
+    onDeleteThumbnailClick: () -> Unit,
+    onEditTitleClick: () -> Unit
 ) {
 
     var isPlaying by remember(player, mediaKey) {
@@ -623,6 +817,18 @@ private fun PlayerOverlay(
                         tint = if (shuffleEnabled) Color(0xFF7CFFB2) else Color.White
                     )
                 }
+
+                MediaActionsMenu(
+                    expanded = menuExpanded,
+                    onExpandedChange = {
+                        onUserInteraction()
+                        onMenuExpandedChange(it)
+                    },
+                    actionInProgress = actionInProgress,
+                    onGenerateThumbnail = onGenerateThumbnail,
+                    onDeleteThumbnailClick = onDeleteThumbnailClick,
+                    onEditTitleClick = onEditTitleClick
+                )
 
             }
         }
