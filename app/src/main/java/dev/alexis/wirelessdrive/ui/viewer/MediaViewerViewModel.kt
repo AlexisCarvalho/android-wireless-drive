@@ -97,28 +97,14 @@ class MediaViewerViewModel(
 
                 val medias = getMediaListCached() ?: return@launch
 
-                when (media.type) {
-                    "video" -> {
-                        currentMediaType = "video"
-                    }
+                currentMediaType = media.type
 
-                    "audio" -> {
-                        currentMediaType = "audio"
-                    }
-                }
-
-                availableMedias = if (currentMediaType !== "") {
-                    medias.filter { media -> media.type == currentMediaType }
-
-                } else {
-                    medias
-                }
+                availableMedias = medias.filter { it.type == currentMediaType }
                 availableMediaIds = availableMedias.map { it.id }
                 currentMediaIndex = availableMediaIds.indexOf(requestedMediaId)
 
-                val canGoToPrevious =
-                    currentMediaIndex >= 0 && currentMediaIndex < availableMediaIds.lastIndex
-                val canGoToNext = currentMediaIndex > 0
+                val canGoToPrevious = currentMediaIndex > 0
+                val canGoToNext = currentMediaIndex >= 0 && currentMediaIndex < availableMediaIds.lastIndex
                 val canShuffle = availableMediaIds.size > 1
 
                 val token = tokenManager.getTokenSync()
@@ -145,6 +131,8 @@ class MediaViewerViewModel(
                                 isLoading = false,
                                 media = media,
                                 localVideoUri = streamUri,
+                                localAudioUri = null,
+                                imageBytes = null,
                                 authToken = token,
                                 canGoToPrevious = canGoToPrevious,
                                 canGoToNext = canGoToNext,
@@ -174,7 +162,9 @@ class MediaViewerViewModel(
                             it.copy(
                                 isLoading = false,
                                 media = media,
+                                localVideoUri = null,
                                 localAudioUri = streamUri,
+                                imageBytes = null,
                                 authToken = token,
                                 canGoToPrevious = canGoToPrevious,
                                 canGoToNext = canGoToNext,
@@ -211,6 +201,8 @@ class MediaViewerViewModel(
                             it.copy(
                                 isLoading = false,
                                 media = media,
+                                localVideoUri = null,
+                                localAudioUri = null,
                                 imageBytes = bytes,
                                 canGoToPrevious = canGoToPrevious,
                                 canGoToNext = canGoToNext
@@ -276,13 +268,13 @@ class MediaViewerViewModel(
 
     fun goToPreviousMedia() {
         if (currentMediaIndex < 0) return
-        val previousMediaId = availableMediaIds.getOrNull(currentMediaIndex + 1)
+        val previousMediaId = availableMediaIds.getOrNull(currentMediaIndex - 1)
         previousMediaId?.let { loadMedia(it) }
     }
 
     fun goToNextMedia() {
         if (currentMediaIndex < 0) return
-        val nextMediaId = availableMediaIds.getOrNull(currentMediaIndex - 1)
+        val nextMediaId = availableMediaIds.getOrNull(currentMediaIndex + 1)
         nextMediaId?.let { loadMedia(it) }
     }
 

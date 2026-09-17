@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -187,13 +188,6 @@ fun MediaViewerScreen(
             }
     ) {
         when {
-            uiState.isLoading -> {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = Color.White
-                )
-            }
-
             uiState.errorMessage != null -> {
                 Column(
                     modifier = Modifier
@@ -272,11 +266,47 @@ fun MediaViewerScreen(
             }
 
             uiState.imageBytes != null -> {
+                val canGoToPrevious by rememberUpdatedState(uiState.canGoToPrevious)
+                val canGoToNext by rememberUpdatedState(uiState.canGoToNext)
+
                 AsyncImage(
                     model = uiState.imageBytes,
                     contentDescription = uiState.media?.title,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(uiState.media?.id) {
+
+                            val threshold = 80.dp.toPx()
+                            var totalDrag = 0f
+
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    totalDrag = 0f
+                                },
+                                onDragEnd = {
+                                    when {
+                                        totalDrag <= -threshold && canGoToNext ->
+                                            viewModel.goToNextMedia()
+
+                                        totalDrag >= threshold && canGoToPrevious ->
+                                            viewModel.goToPreviousMedia()
+                                    }
+                                },
+                                onHorizontalDrag = { change, delta ->
+                                    totalDrag += delta
+                                    change.consume()
+                                }
+                            )
+
+                        }
+                )
+            }
+
+            uiState.isLoading -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                    color = Color.White
                 )
             }
 
@@ -289,10 +319,22 @@ fun MediaViewerScreen(
             }
         }
 
+        val hasContentOnScreen = uiState.localVideoUri != null ||
+                uiState.localAudioUri != null ||
+                uiState.imageBytes != null
+
+        if (uiState.isLoading && uiState.errorMessage == null && hasContentOnScreen) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center),
+                color = Color.White
+            )
+        }
+
         videoPlayer?.let {
 
             PlayerOverlay(
                 player = it,
+                mediaKey = uiState.media?.id ?: -1,
                 title = uiState.media?.title.orEmpty(),
                 visible = showHeader,
                 onBackClick = handleBackClick,
@@ -315,6 +357,7 @@ fun MediaViewerScreen(
 
             PlayerOverlay(
                 player = player,
+                mediaKey = uiState.media?.id ?: -1,
                 title = uiState.media?.title.orEmpty(),
                 visible = showHeader,
                 onBackClick = handleBackClick,
@@ -416,6 +459,7 @@ private fun ImageOverlay(
 @Composable
 private fun PlayerOverlay(
     player: Player,
+    mediaKey: Int,
     title: String,
     visible: Boolean,
     onBackClick: () -> Unit,
@@ -430,7 +474,7 @@ private fun PlayerOverlay(
     onUserInteraction: () -> Unit
 ) {
 
-    var isPlaying by remember(player) {
+    var isPlaying by remember(player, mediaKey) {
         mutableStateOf(player.isPlaying)
     }
 
@@ -494,11 +538,15 @@ private fun PlayerOverlay(
 
     }
 
-    LaunchedEffect(player, autoplayEnabled, canGoToNext) {
+    LaunchedEffect(player, mediaKey, autoplayEnabled, canGoToNext) {
         if (!autoplayEnabled || !canGoToNext) return@LaunchedEffect
 
+        var sawPlayback = false
+
         while (true) {
-            if (player.playbackState == Player.STATE_ENDED) {
+            if (player.playbackState != Player.STATE_ENDED) {
+                sawPlayback = true
+            } else if (sawPlayback) {
                 onUserInteraction()
                 onNextClick()
                 break
@@ -766,6 +814,7 @@ private fun PlayerOverlay(
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 private fun VideoPlayer(
     player: ExoPlayer,
@@ -784,6 +833,16 @@ private fun VideoPlayer(
 
                 useController = false
 
+                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+
+                setKeepContentOnPlayerReset(true)
+            }
+
+        },
+        update = { playerView ->
+
+            if (playerView.player !== player) {
+                playerView.player = player
             }
 
         }
@@ -829,7 +888,7 @@ private fun rememberVideoPlayer(
 
     val context = LocalContext.current
 
-    val player = remember(mediaKey) {
+    val player = remember {
         ExoPlayer.Builder(context)
             .build()
             .apply {
@@ -837,7 +896,9 @@ private fun rememberVideoPlayer(
             }
     }
 
-    LaunchedEffect(player, uri, token, refreshVersion) {
+    var loadedMediaKey by remember { mutableIntStateOf(Int.MIN_VALUE) }
+
+    LaunchedEffect(player, mediaKey, uri, token, refreshVersion) {
 
         val dataSourceFactory = DefaultHttpDataSource.Factory().apply {
             token?.let {
@@ -849,8 +910,13 @@ private fun rememberVideoPlayer(
             }
         }
 
-        val resumePosition = player.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = player.playWhenReady
+        val isSameMedia = mediaKey == loadedMediaKey
+
+        val resumePosition =
+            if (isSameMedia) player.currentPosition.coerceAtLeast(0L) else 0L
+        val wasPlaying = if (isSameMedia) player.playWhenReady else true
+
+        loadedMediaKey = mediaKey
 
         val mediaSource =
             ProgressiveMediaSource.Factory(dataSourceFactory)
@@ -882,7 +948,7 @@ private fun rememberVideoPlayer(
 
     }
 
-    DisposableEffect(mediaKey) {
+    DisposableEffect(player) {
 
         onDispose {
             player.release()
