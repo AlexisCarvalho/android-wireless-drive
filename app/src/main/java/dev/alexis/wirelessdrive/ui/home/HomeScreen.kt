@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -141,6 +142,7 @@ fun GalleryScreen(
 
     LaunchedEffect(Unit) {
         viewModel.loadMedias()
+        viewModel.loadDiskUsage()
     }
 
     val filteredMedias = remember(uiState.medias, searchText) {
@@ -357,93 +359,102 @@ fun GalleryScreen(
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
-            when {
-                uiState.isLoading && uiState.medias.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
+            Column(modifier = Modifier.fillMaxSize()) {
+
+                uiState.diskUsage?.let { diskUsage ->
+                    DiskUsageBar(diskUsage)
                 }
 
-                uiState.errorMessage != null -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = uiState.errorMessage.orEmpty(),
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        Button(onClick = { viewModel.loadMedias() }) { Text("Recarregar arquivos") }
-                    }
-                }
-
-                uiState.medias.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Sem arquivos ainda")
-                    }
-                }
-
-                else -> {
-                    Column {
-                        if (uiState.isRefreshing) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                        if (showListView) {
-                            LazyColumn(
-                                contentPadding = PaddingValues(4.dp)
-                            ) {
-                                items(filteredMedias, key = { it.id }) { media ->
-                                    MediaListItem(
-                                        media = media,
-                                        downloadProgress = uiState.downloadingMedia[media.id],
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = media.id in uiState.selectedIds,
-                                        onClick = {
-                                            if (isSelectionMode) {
-                                                viewModel.toggleSelection(media.id)
-                                            } else {
-                                                onMediaClick(media)
-                                            }
-                                        },
-                                        onLongClick = {
-                                            if (isSelectionMode) {
-                                                viewModel.toggleSelection(media.id)
-                                            } else {
-                                                viewModel.startSelection(media.id)
-                                            }
-                                        }
-                                    )
-                                }
+                Box(modifier = Modifier.weight(1f)) {
+                    when {
+                        uiState.isLoading && uiState.medias.isEmpty() -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
                             }
-                        } else {
-                            LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = 110.dp),
-                                contentPadding = PaddingValues(2.dp)
+                        }
+
+                        uiState.errorMessage != null -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                items(uiState.medias, key = { it.id }) { media ->
-                                    MediaGridItem(
-                                        media = media,
-                                        downloadProgress = uiState.downloadingMedia[media.id],
-                                        isGeneratingThumbnail = uiState.generatingThumbnail[media.id],
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = media.id in uiState.selectedIds,
-                                        onClick = {
-                                            if (isSelectionMode) {
-                                                viewModel.toggleSelection(media.id)
-                                            } else {
-                                                onMediaClick(media)
-                                            }
-                                        },
-                                        onLongClick = {
-                                            if (isSelectionMode) {
-                                                viewModel.toggleSelection(media.id)
-                                            } else {
-                                                viewModel.startSelection(media.id)
-                                            }
+                                Text(
+                                    text = uiState.errorMessage.orEmpty(),
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Button(onClick = { viewModel.loadMedias() }) { Text("Recarregar arquivos") }
+                            }
+                        }
+
+                        uiState.medias.isEmpty() -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("Sem arquivos ainda")
+                            }
+                        }
+
+                        else -> {
+                            Column {
+                                if (uiState.isRefreshing) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                                if (showListView) {
+                                    LazyColumn(
+                                        contentPadding = PaddingValues(4.dp)
+                                    ) {
+                                        items(filteredMedias, key = { it.id }) { media ->
+                                            MediaListItem(
+                                                media = media,
+                                                downloadProgress = uiState.downloadingMedia[media.id],
+                                                isSelectionMode = isSelectionMode,
+                                                isSelected = media.id in uiState.selectedIds,
+                                                onClick = {
+                                                    if (isSelectionMode) {
+                                                        viewModel.toggleSelection(media.id)
+                                                    } else {
+                                                        onMediaClick(media)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (isSelectionMode) {
+                                                        viewModel.toggleSelection(media.id)
+                                                    } else {
+                                                        viewModel.startSelection(media.id)
+                                                    }
+                                                }
+                                            )
                                         }
-                                    )
+                                    }
+                                } else {
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Adaptive(minSize = 110.dp),
+                                        contentPadding = PaddingValues(2.dp)
+                                    ) {
+                                        items(uiState.medias, key = { it.id }) { media ->
+                                            MediaGridItem(
+                                                media = media,
+                                                downloadProgress = uiState.downloadingMedia[media.id],
+                                                isGeneratingThumbnail = uiState.generatingThumbnail[media.id],
+                                                isSelectionMode = isSelectionMode,
+                                                isSelected = media.id in uiState.selectedIds,
+                                                onClick = {
+                                                    if (isSelectionMode) {
+                                                        viewModel.toggleSelection(media.id)
+                                                    } else {
+                                                        onMediaClick(media)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (isSelectionMode) {
+                                                        viewModel.toggleSelection(media.id)
+                                                    } else {
+                                                        viewModel.startSelection(media.id)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -595,6 +606,46 @@ fun GalleryScreen(
 
             }
         }
+    }
+}
+
+@Composable
+private fun DiskUsageBar(diskUsage: DiskUsageUi) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Armazenamento",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "${diskUsage.usedFormatted} / ${diskUsage.totalFormatted} (${diskUsage.percent}%)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        LinearProgressIndicator(
+            progress = { diskUsage.fraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp)),
+            color = when {
+                diskUsage.percent >= 90 -> MaterialTheme.colorScheme.error
+                diskUsage.percent >= 75 -> Color(0xFFF59E0B)
+                else -> MaterialTheme.colorScheme.primary
+            }
+        )
     }
 }
 

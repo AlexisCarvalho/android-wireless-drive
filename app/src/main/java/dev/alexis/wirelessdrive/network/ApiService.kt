@@ -1,6 +1,7 @@
 package dev.alexis.wirelessdrive.network
 
 import dev.alexis.wirelessdrive.data.AuthResponse
+import dev.alexis.wirelessdrive.data.DiskUsageResponse
 import dev.alexis.wirelessdrive.data.GenerateThumbnailResponse
 import dev.alexis.wirelessdrive.data.GenericResponse
 import dev.alexis.wirelessdrive.data.LoginRequest
@@ -74,6 +75,9 @@ interface ApiService {
 
     @GET("/api/media/owner/missing-thumbnails")
     suspend fun getMissingThumbnails(): Response<MissingThumbnailsResponse>
+
+    @GET("/api/storage/disk-usage")
+    suspend fun getDiskUsage(): Response<DiskUsageResponse>
 
     @Multipart
     @POST("/api/media/upload")

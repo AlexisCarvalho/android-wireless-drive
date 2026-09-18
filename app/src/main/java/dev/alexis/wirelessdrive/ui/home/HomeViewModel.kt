@@ -6,6 +6,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.alexis.wirelessdrive.data.DiskUsageResponse
 import dev.alexis.wirelessdrive.data.GenerateThumbnailResponse
 import dev.alexis.wirelessdrive.data.Media
 import dev.alexis.wirelessdrive.data.SessionManager
@@ -46,6 +47,13 @@ data class BatchProgress(
     val completed: Int
 )
 
+data class DiskUsageUi(
+    val usedFormatted: String,
+    val totalFormatted: String,
+    val percent: Int,
+    val fraction: Float
+)
+
 data class GalleryUiState(
     val medias: List<Media> = emptyList(),
     val isLoading: Boolean = true,
@@ -54,7 +62,8 @@ data class GalleryUiState(
     val generatingThumbnail: Map<Int, Boolean> = emptyMap(),
     val selectedIds: Set<Int> = emptySet(),
     val batchProgress: BatchProgress? = null,
-    val isRefreshing: Boolean = false
+    val isRefreshing: Boolean = false,
+    val diskUsage: DiskUsageUi? = null
 )
 
 class GalleryViewModel(
@@ -200,6 +209,7 @@ class GalleryViewModel(
                 generateThumbnailsInternal(ids)
             } finally {
                 BackgroundTaskCoordinator.end(application)
+                loadDiskUsage()
             }
         }
     }
@@ -262,8 +272,8 @@ class GalleryViewModel(
 
             } finally {
                 BackgroundTaskCoordinator.end(application)
+                loadDiskUsage()
             }
-
         }
     }
 
@@ -347,6 +357,7 @@ class GalleryViewModel(
 
             } finally {
                 BackgroundTaskCoordinator.end(application)
+                loadDiskUsage()
             }
         }
     }
@@ -431,6 +442,7 @@ class GalleryViewModel(
 
             } finally {
                 BackgroundTaskCoordinator.end(application)
+                loadDiskUsage()
             }
         }
     }
@@ -641,6 +653,48 @@ class GalleryViewModel(
         viewModelScope.launch {
             loadMediasInternal()
         }
+    }
+
+    fun loadDiskUsage() {
+        viewModelScope.launch {
+            try {
+                val response = apiService.getDiskUsage()
+
+                if (response.isSuccessful) {
+                    response.body()?.let { body ->
+                        _uiState.update {
+                            it.copy(diskUsage = body.toUiState())
+                        }
+                    }
+                } else {
+                    sessionManager.handleAuthFailure(response.code())
+                }
+            } catch (e: Exception) { }
+        }
+    }
+
+    private fun DiskUsageResponse.toUiState(): DiskUsageUi {
+        val fraction = if (sizeBytes > 0) usedBytes.toFloat() / sizeBytes else 0f
+        return DiskUsageUi(
+            usedFormatted = formatBytes(usedBytes),
+            totalFormatted = formatBytes(sizeBytes),
+            percent = usePercent,
+            fraction = fraction
+        )
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        val units = listOf("B", "KB", "MB", "GB", "TB")
+        var value = bytes.toDouble()
+        var unitIndex = 0
+
+        while (value >= 1024 && unitIndex < units.lastIndex) {
+            value /= 1024
+            unitIndex++
+        }
+
+        val decimals = if (value < 10 && unitIndex > 0) 2 else 1
+        return "%.${decimals}f %s".format(value, units[unitIndex])
     }
 
     private suspend fun loadMediasInternal() {

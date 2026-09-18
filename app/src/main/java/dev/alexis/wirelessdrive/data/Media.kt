@@ -59,3 +59,10 @@ data class GenerateThumbnailResponse(
 data class StreamUrlResponse(
     @SerializedName("url") val url: String?
 )
+
+data class DiskUsageResponse(
+    val sizeBytes: Long,
+    val usedBytes: Long,
+    val availBytes: Long,
+    val usePercent: Int
+)
