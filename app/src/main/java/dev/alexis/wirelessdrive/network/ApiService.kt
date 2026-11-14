@@ -39,11 +39,11 @@ interface ApiService {
     suspend fun getMedias(): Response<MediaListResponse>
 
     @GET("/api/media/{id}")
-    suspend fun getMediaDetail(@Path("id") id: Int): Response<Media>
+    suspend fun getMediaDetail(@Path("id") id: String): Response<Media>
 
     @GET("/api/media/{id}/stream-url")
     suspend fun getMediaStreamUrl(
-        @Path("id") id: Int,
+        @Path("id") id: String,
         @Query("type") type: String? = null
     ): Response<StreamUrlResponse>
 
@@ -56,22 +56,22 @@ interface ApiService {
 
     @Streaming
     @GET("/api/media/{id}/file")
-    suspend fun getMediaFile(@Path("id") id: Int): Response<ResponseBody>
+    suspend fun getMediaFile(@Path("id") id: String): Response<ResponseBody>
 
     @PUT("/api/media/{id}")
     suspend fun updateMedia(
-        @Path("id") id: Int,
+        @Path("id") id: String,
         @Body request: UpdateMediaRequest
     ): Response<GenericResponse>
 
     @DELETE("/api/media/{id}")
-    suspend fun deleteMedia(@Path("id") id: Int): Response<GenericResponse>
+    suspend fun deleteMedia(@Path("id") id: String): Response<GenericResponse>
 
     @POST("/api/media/{id}/generate-thumbnail")
-    suspend fun generateThumbnail(@Path("id") id: Int): Response<GenerateThumbnailResponse>
+    suspend fun generateThumbnail(@Path("id") id: String): Response<GenerateThumbnailResponse>
 
-    @POST("/api/media/{id}/delete-thumbnail")
-    suspend fun deleteThumbnail(@Path("id") id: Int): Response<GenericResponse>
+    @DELETE("/api/media/{id}/delete-thumbnail")
+    suspend fun deleteThumbnail(@Path("id") id: String): Response<GenericResponse>
 
     @GET("/api/media/owner/missing-thumbnails")
     suspend fun getMissingThumbnails(): Response<MissingThumbnailsResponse>

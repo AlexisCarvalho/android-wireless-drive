@@ -14,7 +14,7 @@ import androidx.core.net.toUri
 
 const val PLACEHOLDER_MEDIA_SCHEME = "wirelessdrive-media"
 
-fun placeholderUriFor(mediaId: Int): Uri =
+fun placeholderUriFor(mediaId: String): Uri =
     "$PLACEHOLDER_MEDIA_SCHEME://$mediaId".toUri()
 
 @UnstableApi
@@ -25,8 +25,8 @@ class LazyResolvingDataSource(
 
     override fun open(dataSpec: DataSpec): Long {
         val resolvedSpec = if (dataSpec.uri.scheme == PLACEHOLDER_MEDIA_SCHEME) {
-            val mediaId = dataSpec.uri.host?.toIntOrNull()
-                ?: dataSpec.uri.schemeSpecificPart?.trimStart(':', '/')?.toIntOrNull()
+            val mediaId = dataSpec.uri.host?.takeIf { it.isNotBlank() }
+                ?: dataSpec.uri.schemeSpecificPart?.trimStart(':', '/')?.takeIf { it.isNotBlank() }
                 ?: throw IOException("ID de mídia inválido: ${dataSpec.uri}")
 
             val resolvedUrl = runBlocking {

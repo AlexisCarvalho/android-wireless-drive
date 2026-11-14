@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.OffsetDateTime
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -58,9 +59,9 @@ data class GalleryUiState(
     val medias: List<Media> = emptyList(),
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
-    val downloadingMedia: Map<Int, Float> = emptyMap(),
-    val generatingThumbnail: Map<Int, Boolean> = emptyMap(),
-    val selectedIds: Set<Int> = emptySet(),
+    val downloadingMedia: Map<String, Float> = emptyMap(),
+    val generatingThumbnail: Map<String, Boolean> = emptyMap(),
+    val selectedIds: Set<String> = emptySet(),
     val batchProgress: BatchProgress? = null,
     val isRefreshing: Boolean = false,
     val diskUsage: DiskUsageUi? = null
@@ -75,11 +76,11 @@ class GalleryViewModel(
     private val _uiState = MutableStateFlow(GalleryUiState())
     val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
 
-    fun startSelection(id: Int) {
+    fun startSelection(id: String) {
         _uiState.update { it.copy(selectedIds = setOf(id)) }
     }
 
-    fun toggleSelection(id: Int) {
+    fun toggleSelection(id: String) {
         _uiState.update { state ->
             val newSelection = if (id in state.selectedIds) {
                 state.selectedIds - id
@@ -95,7 +96,7 @@ class GalleryViewModel(
     }
 
     private suspend fun generateThumbnailInternal(
-        id: Int
+        id: String
     ): Result<GenerateThumbnailResponse> {
 
         return runCatching {
@@ -127,7 +128,7 @@ class GalleryViewModel(
         }
     }
 
-    private suspend fun generateThumbnailsInternal(ids: List<Int>) {
+    private suspend fun generateThumbnailsInternal(ids: List<String>) {
 
         _uiState.update {
             it.copy(
@@ -200,7 +201,7 @@ class GalleryViewModel(
         }
     }
 
-    fun generateThumbnails(ids: List<Int>) {
+    fun generateThumbnails(ids: List<String>) {
         if (ids.isEmpty()) return
 
         viewModelScope.launch {
@@ -277,7 +278,7 @@ class GalleryViewModel(
         }
     }
 
-    private suspend fun deleteThumbnailInternal(id: Int): Boolean {
+    private suspend fun deleteThumbnailInternal(id: String): Boolean {
         return try {
 
             val response = apiService.deleteThumbnail(id)
@@ -301,7 +302,7 @@ class GalleryViewModel(
         }
     }
 
-    fun deleteThumbnails(ids: List<Int>) {
+    fun deleteThumbnails(ids: List<String>) {
         if (ids.isEmpty()) return
 
         viewModelScope.launch {
@@ -362,7 +363,7 @@ class GalleryViewModel(
         }
     }
 
-    private suspend fun deleteMediaInternal(id: Int): Boolean {
+    private suspend fun deleteMediaInternal(id: String): Boolean {
         return try {
 
             val response = apiService.deleteMedia(id)
@@ -386,7 +387,7 @@ class GalleryViewModel(
         }
     }
 
-    fun deleteMedias(ids: List<Int>) {
+    fun deleteMedias(ids: List<String>) {
         if (ids.isEmpty()) return
 
         viewModelScope.launch {
@@ -447,7 +448,7 @@ class GalleryViewModel(
         }
     }
 
-    fun updateMedia(id: Int, title: String) {
+    fun updateMedia(id: String, title: String) {
         viewModelScope.launch {
             try {
                 val response = apiService.updateMedia(
@@ -530,7 +531,7 @@ class GalleryViewModel(
                     .replace(Regex("""\.[^.]+$"""), "")
 
                 val fileName = buildString {
-                    append("${media.id}_$baseTitle")
+                    append(baseTitle)
                     extension?.let { append(".$it") }
                 }
 
@@ -704,7 +705,7 @@ class GalleryViewModel(
             val response = apiService.getMedias()
             if (response.isSuccessful) {
                 val medias = response.body()?.medias.orEmpty()
-                    .sortedByDescending { it.id }
+                    .sortedByDescending { OffsetDateTime.parse(it.createdAt).toInstant() }
                 _uiState.update { it.copy(medias = medias, isLoading = false, isRefreshing = false) }
             } else {
                 if (sessionManager.handleAuthFailure(response.code())) {

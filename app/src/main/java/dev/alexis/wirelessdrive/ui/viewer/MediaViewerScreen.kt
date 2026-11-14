@@ -140,7 +140,7 @@ fun MediaViewerScreen(
         uiState.localVideoUri?.let {
 
             rememberVideoPlayer(
-                mediaKey = uiState.media?.id ?: -1,
+                mediaKey = uiState.media?.id.orEmpty(),
                 uri = it,
                 token = uiState.authToken,
                 refreshVersion = uiState.playbackRefreshVersion,
@@ -154,7 +154,7 @@ fun MediaViewerScreen(
 
             rememberAudioController(
                 playlist = uiState.playlist,
-                startMediaId = uiState.media?.id ?: -1,
+                startMediaId = uiState.media?.id.orEmpty(),
                 autoplayEnabled = autoplayEnabled,
                 shuffleEnabled = shuffleEnabled,
                 onCurrentMediaChanged = { id -> viewModel.onExternalMediaChanged(id) },
@@ -350,7 +350,7 @@ fun MediaViewerScreen(
 
             PlayerOverlay(
                 player = it,
-                mediaKey = uiState.media?.id ?: -1,
+                mediaKey = uiState.media?.id.orEmpty(),
                 title = uiState.media?.title.orEmpty(),
                 visible = showHeader,
                 onBackClick = handleBackClick,
@@ -382,7 +382,7 @@ fun MediaViewerScreen(
 
             PlayerOverlay(
                 player = player,
-                mediaKey = uiState.media?.id ?: -1,
+                mediaKey = uiState.media?.id.orEmpty(),
                 title = uiState.media?.title.orEmpty(),
                 visible = showHeader,
                 onBackClick = handleBackClick,
@@ -647,7 +647,7 @@ private fun MediaActionsMenu(
 @Composable
 private fun PlayerOverlay(
     player: Player,
-    mediaKey: Int,
+    mediaKey: String,
     title: String,
     visible: Boolean,
     onBackClick: () -> Unit,
@@ -1085,7 +1085,7 @@ private fun isAuthError(error: PlaybackException): Boolean {
 @OptIn(UnstableApi::class)
 @Composable
 private fun rememberVideoPlayer(
-    mediaKey: Int,
+    mediaKey: String,
     uri: Uri,
     token: String?,
     refreshVersion: Int,
@@ -1102,7 +1102,7 @@ private fun rememberVideoPlayer(
             }
     }
 
-    var loadedMediaKey by remember { mutableIntStateOf(Int.MIN_VALUE) }
+    var loadedMediaKey by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(player, mediaKey, uri, token, refreshVersion) {
 
@@ -1180,10 +1180,10 @@ private data class AudioQueueState(
 @Composable
 private fun rememberAudioController(
     playlist: List<Media>,
-    startMediaId: Int,
+    startMediaId: String,
     autoplayEnabled: Boolean,
     shuffleEnabled: Boolean,
-    onCurrentMediaChanged: (Int) -> Unit,
+    onCurrentMediaChanged: (String) -> Unit,
     onAuthError: () -> Unit
 ): AudioQueueState {
     val context = LocalContext.current
@@ -1218,7 +1218,7 @@ private fun rememberAudioController(
 
         val items = playlist.map { media ->
             MediaItem.Builder()
-                .setMediaId(media.id.toString())
+                .setMediaId(media.id)
                 .setUri(placeholderUriFor(media.id))
                 .setMediaMetadata(
                     MediaMetadata.Builder().setTitle(media.title).build()
@@ -1262,7 +1262,7 @@ private fun rememberAudioController(
                 hasNext = player?.hasNextMediaItem() ?: false
                 hasPrevious = player?.hasPreviousMediaItem() ?: false
 
-                mediaItem?.mediaId?.toIntOrNull()?.let(latestOnCurrentMediaChanged)
+                mediaItem?.mediaId?.let(latestOnCurrentMediaChanged)
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {

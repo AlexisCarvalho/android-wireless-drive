@@ -201,12 +201,12 @@ fun WirelessDriveApp() {
                 route = "viewer/{mediaId}",
                 arguments = listOf(
                     navArgument("mediaId") {
-                        type = NavType.IntType
+                        type = NavType.StringType
                     }
                 )
             ) { backStackEntry ->
 
-                val mediaId = backStackEntry.arguments?.getInt("mediaId")
+                val mediaId = backStackEntry.arguments?.getString("mediaId")
 
                 if (mediaId != null) {
                     val viewModel: MediaViewerViewModel = viewModel(

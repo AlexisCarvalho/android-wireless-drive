@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 import java.io.File
+import java.time.OffsetDateTime
 
 // ByteArray in a data class causes the compiler to warn about the default
 // equals()/hashCode() (which compare by reference, not by content) -- harmless
@@ -48,7 +49,7 @@ class MediaViewerViewModel(
     private val tokenManager: TokenManager,
     private val sessionManager: SessionManager,
     private val cacheDir: File,
-    private val mediaId: Int
+    private val mediaId: String
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MediaViewerUiState())
@@ -56,7 +57,7 @@ class MediaViewerViewModel(
 
     private var currentMediaId = mediaId
     private var availableMedias: List<Media> = emptyList()
-    private var availableMediaIds: List<Int> = emptyList()
+    private var availableMediaIds: List<String> = emptyList()
     private var currentMediaIndex = -1
     private var currentMediaType = ""
     private var isRefreshingPlaybackAuth = false
@@ -66,7 +67,7 @@ class MediaViewerViewModel(
         loadMedia()
     }
 
-    fun loadMedia(targetMediaId: Int? = null) {
+    fun loadMedia(targetMediaId: String? = null) {
         viewModelScope.launch {
             val requestedMediaId = targetMediaId ?: currentMediaId
             currentMediaId = requestedMediaId
@@ -288,7 +289,7 @@ class MediaViewerViewModel(
         loadMedia(randomId)
     }
 
-    fun onExternalMediaChanged(mediaId: Int) {
+    fun onExternalMediaChanged(mediaId: String) {
         if (mediaId == currentMediaId) return
         val media = availableMedias.firstOrNull { it.id == mediaId } ?: return
 
@@ -323,7 +324,8 @@ class MediaViewerViewModel(
             return emptyList()
         }
 
-        val medias = mediasResponse.body()?.medias.orEmpty().sortedByDescending { it.id }
+        val medias = mediasResponse.body()?.medias.orEmpty()
+            .sortedByDescending { OffsetDateTime.parse(it.createdAt).toInstant() }
         cachedMedias = medias
         return medias
     }
@@ -472,7 +474,7 @@ class MediaViewerViewModel(
         _uiState.update { it.copy(actionMessage = null) }
     }
 
-    private fun updateCachedMedia(id: Int, transform: (Media) -> Media) {
+    private fun updateCachedMedia(id: String, transform: (Media) -> Media) {
         cachedMedias = cachedMedias?.map { if (it.id == id) transform(it) else it }
         availableMedias = availableMedias.map { if (it.id == id) transform(it) else it }
 
@@ -486,7 +488,7 @@ class MediaViewerViewModel(
         }
     }
 
-    private suspend fun resolvePlaybackUri(mediaId: Int): Uri {
+    private suspend fun resolvePlaybackUri(mediaId: String): Uri {
         val streamResponse = apiService.getMediaStreamUrl(mediaId)
 
         if (!streamResponse.isSuccessful) {

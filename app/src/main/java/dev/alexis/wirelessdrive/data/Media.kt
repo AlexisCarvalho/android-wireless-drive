@@ -8,7 +8,7 @@ import com.google.gson.annotations.SerializedName
  * using camelCase.
  */
 data class Media(
-    @SerializedName("ID") val id: Int,
+    @SerializedName("ID") val id: String,
     @SerializedName("Title") val title: String,
     @SerializedName("Type") val type: String, // "image", "video", "audio", "others"
     @SerializedName("MimeType") val mimeType: String,
