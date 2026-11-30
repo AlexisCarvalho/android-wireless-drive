@@ -3,6 +3,7 @@ package dev.alexis.wirelessdrive.ui.login
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
+import dev.alexis.wirelessdrive.data.ClusterManager
 import dev.alexis.wirelessdrive.data.AuthResponse
 import dev.alexis.wirelessdrive.data.LoginRequest
 import dev.alexis.wirelessdrive.data.RegisterRequest
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 data class LoginUiState(
@@ -34,7 +36,8 @@ class LoginViewModel(
     private val apiService: ApiService,
     private val tokenManager: TokenManager,
     private val savedProfileManager: SavedProfileManager,
-    private val serverConfigManager: ServerConfigManager
+    private val serverConfigManager: ServerConfigManager,
+    private val clusterManager: ClusterManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LoginUiState())
@@ -148,6 +151,7 @@ class LoginViewModel(
                     if (!token.isNullOrBlank()) {
                         tokenManager.saveToken(token)
                         savedProfileManager.saveProfile(trimmedCode, trimmedPassword)
+                        synchronizeCluster(trimmedCode, trimmedPassword, state.isRegisterMode)
                         _uiState.update { it.copy(isLoading = false) }
                         onSuccess()
                         return@launch
@@ -161,6 +165,7 @@ class LoginViewModel(
                         if (loginResponse.isSuccessful && !loginToken.isNullOrBlank()) {
                             tokenManager.saveToken(loginToken)
                             savedProfileManager.saveProfile(trimmedCode, trimmedPassword)
+                            synchronizeCluster(trimmedCode, trimmedPassword, true)
                             _uiState.update { it.copy(isLoading = false) }
                             onSuccess()
                             return@launch
@@ -194,6 +199,16 @@ class LoginViewModel(
             Gson().fromJson(rawErrorBody, AuthResponse::class.java)?.error
         } catch (e: Exception) {
             null
+        }
+    }
+
+    private suspend fun synchronizeCluster(code: String, password: String, register: Boolean) {
+        try {
+            clusterManager.synchronize(apiService, code, password, register)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("LoginViewModel", "Cluster synchronization failed", e)
         }
     }
 }

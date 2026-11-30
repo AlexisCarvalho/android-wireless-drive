@@ -1,6 +1,8 @@
 package dev.alexis.wirelessdrive.network
 
 import dev.alexis.wirelessdrive.data.AuthResponse
+import dev.alexis.wirelessdrive.data.ClusterServerListResponse
+import dev.alexis.wirelessdrive.data.ClusterServerRequest
 import dev.alexis.wirelessdrive.data.DiskUsageResponse
 import dev.alexis.wirelessdrive.data.GenerateThumbnailResponse
 import dev.alexis.wirelessdrive.data.GenericResponse
@@ -34,6 +36,21 @@ interface ApiService {
 
     @POST("/api/users/register")
     suspend fun register(@Body request: RegisterRequest): Response<AuthResponse>
+
+    @GET("/api/servers")
+    suspend fun getClusterServers(): Response<ClusterServerListResponse>
+
+    @POST("/api/servers")
+    suspend fun addClusterServer(@Body request: ClusterServerRequest): Response<GenericResponse>
+
+    @PUT("/api/servers/{id}")
+    suspend fun updateClusterServer(
+        @Path("id") id: String,
+        @Body request: ClusterServerRequest
+    ): Response<GenericResponse>
+
+    @DELETE("/api/servers/{id}")
+    suspend fun deleteClusterServer(@Path("id") id: String): Response<GenericResponse>
 
     @GET("/api/media/owner")
     suspend fun getMedias(): Response<MediaListResponse>

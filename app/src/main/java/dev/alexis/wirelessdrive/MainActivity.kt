@@ -27,6 +27,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.alexis.wirelessdrive.data.SavedProfileManager
+import dev.alexis.wirelessdrive.data.ClusterManager
+import dev.alexis.wirelessdrive.ui.cluster.ClusterScreen
+import dev.alexis.wirelessdrive.ui.cluster.ClusterViewModel
 import dev.alexis.wirelessdrive.ui.home.GalleryScreen
 import dev.alexis.wirelessdrive.ui.home.GalleryViewModel
 import dev.alexis.wirelessdrive.ui.login.LoginScreen
@@ -125,7 +128,8 @@ fun WirelessDriveApp() {
                                 container.apiService,
                                 container.tokenManager,
                                 SavedProfileManager(context.applicationContext),
-                                container.serverConfigManager
+                                container.serverConfigManager,
+                                container.clusterManager
                             )
                         }
                     }
@@ -148,6 +152,7 @@ fun WirelessDriveApp() {
                             GalleryViewModel(
                                 container.apiService,
                                 container.sessionManager,
+                                container.clusterManager,
                                 application
                             )
                         }
@@ -160,16 +165,40 @@ fun WirelessDriveApp() {
                         if (media.type == "other" || media.type == "others") {
                             return@GalleryScreen
                         }
-                        navController.navigate("viewer/${media.id}")
+                        navController.navigate(
+                            "viewer/${media.id}/${media.serverId ?: ClusterManager.MASTER_ID}"
+                        )
                     },
                     onUploadClick = {
                         navController.navigate("upload")
+                    },
+                    onClusterClick = {
+                        navController.navigate("cluster")
                     },
                     onLogoutClick = {
                         scope.launch {
                             container.sessionManager.logout()
                         }
                     }
+                )
+            }
+
+            composable("cluster") {
+                val viewModel: ClusterViewModel = viewModel(
+                    factory = viewModelFactory {
+                        initializer {
+                            ClusterViewModel(
+                                container.apiService,
+                                container.clusterManager,
+                                container.sessionManager,
+                                SavedProfileManager(context.applicationContext)
+                            )
+                        }
+                    }
+                )
+                ClusterScreen(
+                    viewModel = viewModel,
+                    onBackClick = { navController.popBackStack() }
                 )
             }
 
@@ -198,17 +227,21 @@ fun WirelessDriveApp() {
             }
 
             composable(
-                route = "viewer/{mediaId}",
+                route = "viewer/{mediaId}/{serverId}",
                 arguments = listOf(
                     navArgument("mediaId") {
+                        type = NavType.StringType
+                    },
+                    navArgument("serverId") {
                         type = NavType.StringType
                     }
                 )
             ) { backStackEntry ->
 
                 val mediaId = backStackEntry.arguments?.getString("mediaId")
+                val serverId = backStackEntry.arguments?.getString("serverId")
 
-                if (mediaId != null) {
+                if (mediaId != null && serverId != null) {
                     val viewModel: MediaViewerViewModel = viewModel(
                         factory = viewModelFactory {
                             initializer {
@@ -216,8 +249,10 @@ fun WirelessDriveApp() {
                                     container.apiService,
                                     container.tokenManager,
                                     container.sessionManager,
+                                    container.clusterManager,
                                     context.cacheDir,
-                                    mediaId
+                                    mediaId,
+                                    serverId
                                 )
                             }
                         }

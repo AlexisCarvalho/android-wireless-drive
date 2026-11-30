@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.alexis.wirelessdrive.data.ClusterManager
 import dev.alexis.wirelessdrive.data.Media
 import dev.alexis.wirelessdrive.data.SessionManager
 import dev.alexis.wirelessdrive.data.TokenManager
@@ -11,6 +12,10 @@ import dev.alexis.wirelessdrive.data.UpdateMediaRequest
 import dev.alexis.wirelessdrive.network.ApiConfig
 import dev.alexis.wirelessdrive.network.ApiService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,8 +53,10 @@ class MediaViewerViewModel(
     private val apiService: ApiService,
     private val tokenManager: TokenManager,
     private val sessionManager: SessionManager,
+    private val clusterManager: ClusterManager,
     private val cacheDir: File,
-    private val mediaId: String
+    private val mediaId: String,
+    private val initialServerId: String
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MediaViewerUiState())
@@ -82,11 +89,13 @@ class MediaViewerViewModel(
             }
 
             try {
-                val detailResponse = apiService.getMediaDetail(requestedMediaId)
-                val media = detailResponse.body()
+                val detailResponse = apiForMedia(requestedMediaId).getMediaDetail(requestedMediaId)
+                val media = detailResponse.body()?.copy(
+                    serverId = serverIdFor(requestedMediaId)
+                )
 
                 if (!detailResponse.isSuccessful || media == null) {
-                    if (sessionManager.handleAuthFailure(detailResponse.code())) {
+                    if (handleMediaAuthFailure(requestedMediaId, detailResponse.code())) {
                         return@launch
                     }
 
@@ -111,14 +120,14 @@ class MediaViewerViewModel(
                 val canGoToNext = currentMediaIndex >= 0 && currentMediaIndex < availableMediaIds.lastIndex
                 val canShuffle = availableMediaIds.size > 1
 
-                val token = tokenManager.getTokenSync()
+                val token = clusterManager.tokenFor(media.serverId) ?: tokenManager.getTokenSync()
 
                 when (media.type) {
                     "video" -> {
                         val streamUri = try {
                             resolvePlaybackUri(media.id)
                         } catch (e: HttpException) {
-                            if (sessionManager.handleAuthFailure(e.code())) {
+                            if (handleMediaAuthFailure(media.id, e.code())) {
                                 return@launch
                             }
                             _uiState.update {
@@ -150,7 +159,7 @@ class MediaViewerViewModel(
                         val streamUri = try {
                             resolvePlaybackUri(media.id)
                         } catch (e: HttpException) {
-                            if (sessionManager.handleAuthFailure(e.code())) {
+                            if (handleMediaAuthFailure(media.id, e.code())) {
                                 return@launch
                             }
                             _uiState.update {
@@ -180,11 +189,11 @@ class MediaViewerViewModel(
 
                     else -> {
                         // The image is downloaded entirely into memory.
-                        val fileResponse = apiService.getMediaFile(requestedMediaId)
+                        val fileResponse = apiForMedia(requestedMediaId).getMediaFile(requestedMediaId)
                         val body = fileResponse.body()
 
                         if (!fileResponse.isSuccessful || body == null) {
-                            if (sessionManager.handleAuthFailure(fileResponse.code())) {
+                            if (handleMediaAuthFailure(requestedMediaId, fileResponse.code())) {
                                 return@launch
                             }
 
@@ -249,7 +258,7 @@ class MediaViewerViewModel(
                 }
 
                 val streamUri = resolvePlaybackUri(media.id)
-                val token = tokenManager.getTokenSync()
+                val token = clusterManager.tokenFor(media.serverId) ?: tokenManager.getTokenSync()
 
                 _uiState.update {
                     it.copy(
@@ -260,7 +269,7 @@ class MediaViewerViewModel(
                     )
                 }
             } catch (e: HttpException) {
-                sessionManager.handleAuthFailure(e.code())
+                handleMediaAuthFailure(media.id, e.code())
             } catch (_: Exception) {
                 // Transient/network failure: best-effort, the next
                 // 401/403 from ExoPlayer will trigger another attempt.
@@ -316,18 +325,37 @@ class MediaViewerViewModel(
     private suspend fun getMediaListCached(): List<Media>? {
         cachedMedias?.let { return it }
 
-        val mediasResponse = apiService.getMedias()
-        if (!mediasResponse.isSuccessful) {
-            if (sessionManager.handleAuthFailure(mediasResponse.code())) {
+        val masterResponse = apiService.getMedias()
+        if (!masterResponse.isSuccessful) {
+            if (sessionManager.handleAuthFailure(masterResponse.code())) {
                 return null
             }
             return emptyList()
         }
 
-        val medias = mediasResponse.body()?.medias.orEmpty()
+        val medias = masterResponse.body()?.medias.orEmpty()
+            .map { it.copy(serverId = ClusterManager.MASTER_ID) }
+            .toMutableList()
+        coroutineScope {
+            clusterManager.getEnabledServers().map { server ->
+                async {
+                    try {
+                        val response = clusterManager.apiFor(server.id, apiService).getMedias()
+                        if (response.isSuccessful) {
+                            response.body()?.medias.orEmpty().map { it.copy(serverId = server.id) }
+                        } else emptyList()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            }.awaitAll().forEach(medias::addAll)
+        }
+        val sortedMedias = medias.distinctBy { it.id }
             .sortedByDescending { OffsetDateTime.parse(it.createdAt).toInstant() }
-        cachedMedias = medias
-        return medias
+        cachedMedias = sortedMedias
+        return sortedMedias
     }
 
     /**
@@ -347,11 +375,11 @@ class MediaViewerViewModel(
             _uiState.update { it.copy(isPerformingMediaAction = true) }
 
             try {
-                val response = apiService.generateThumbnail(media.id)
+                val response = apiForMedia(media.id).generateThumbnail(media.id)
                 val body = response.body()
 
                 if (!response.isSuccessful || body == null) {
-                    if (sessionManager.handleAuthFailure(response.code())) {
+                    if (handleMediaAuthFailure(media.id, response.code())) {
                         return@launch
                     }
                     _uiState.update {
@@ -390,10 +418,10 @@ class MediaViewerViewModel(
             _uiState.update { it.copy(isPerformingMediaAction = true) }
 
             try {
-                val response = apiService.deleteThumbnail(media.id)
+                val response = apiForMedia(media.id).deleteThumbnail(media.id)
 
                 if (!response.isSuccessful) {
-                    if (sessionManager.handleAuthFailure(response.code())) {
+                    if (handleMediaAuthFailure(media.id, response.code())) {
                         return@launch
                     }
                     _uiState.update {
@@ -433,13 +461,13 @@ class MediaViewerViewModel(
             _uiState.update { it.copy(isPerformingMediaAction = true) }
 
             try {
-                val response = apiService.updateMedia(
+                val response = apiForMedia(media.id).updateMedia(
                     id = media.id,
                     request = UpdateMediaRequest(title = trimmedTitle)
                 )
 
                 if (!response.isSuccessful) {
-                    if (sessionManager.handleAuthFailure(response.code())) {
+                    if (handleMediaAuthFailure(media.id, response.code())) {
                         return@launch
                     }
                     _uiState.update {
@@ -489,7 +517,8 @@ class MediaViewerViewModel(
     }
 
     private suspend fun resolvePlaybackUri(mediaId: String): Uri {
-        val streamResponse = apiService.getMediaStreamUrl(mediaId)
+        val mediaApi = apiForMedia(mediaId)
+        val streamResponse = mediaApi.getMediaStreamUrl(mediaId)
 
         if (!streamResponse.isSuccessful) {
             throw HttpException(streamResponse)
@@ -498,6 +527,34 @@ class MediaViewerViewModel(
         val endpoint = streamResponse.body()?.url?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("URL de stream vazia")
 
-        return "${ApiConfig.baseUrl}$endpoint".toUri()
+        if (endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
+            return endpoint.toUri()
+        }
+        val baseUrl = clusterManager.addressFor(serverIdFor(mediaId)) ?: ApiConfig.baseUrl
+        return "$baseUrl$endpoint".toUri()
+    }
+
+    private fun serverIdFor(id: String): String =
+        (cachedMedias ?: availableMedias).firstOrNull { it.id == id }?.serverId
+            ?: if (id == mediaId) initialServerId else ClusterManager.MASTER_ID
+
+    private suspend fun apiForMedia(id: String): ApiService =
+        clusterManager.apiFor(serverIdFor(id), apiService)
+
+    private suspend fun handleMediaAuthFailure(id: String, code: Int): Boolean {
+        if (code != 401 && code != 403) return false
+        val serverId = serverIdFor(id)
+        if (serverId == ClusterManager.MASTER_ID) {
+            return sessionManager.handleAuthFailure(code)
+        }
+        clusterManager.setStatus(serverId, "unauthorized")
+        _uiState.update {
+            it.copy(
+                errorMessage = "Autenticação necessária no servidor $serverId",
+                isLoading = false,
+                isPerformingMediaAction = false
+            )
+        }
+        return true
     }
 }

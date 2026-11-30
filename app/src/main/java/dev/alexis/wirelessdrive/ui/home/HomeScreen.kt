@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,6 +76,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import dev.alexis.wirelessdrive.data.Media
 import dev.alexis.wirelessdrive.network.ApiConfig
@@ -85,6 +89,7 @@ fun GalleryScreen(
     viewModel: GalleryViewModel,
     onMediaClick: (Media) -> Unit,
     onUploadClick: () -> Unit,
+    onClusterClick: () -> Unit,
     onLogoutClick: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -140,9 +145,16 @@ fun GalleryScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.loadMedias()
-        viewModel.loadDiskUsage()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.loadMedias()
+                viewModel.loadDiskUsage()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val filteredMedias = remember(uiState.medias, searchText) {
@@ -188,6 +200,10 @@ fun GalleryScreen(
                     if (isSelectionMode) {
                         IconButton(onClick = { viewModel.clearSelection() }) {
                             Icon(Icons.Default.Close, contentDescription = "Cancelar seleção")
+                        }
+                    } else {
+                        IconButton(onClick = onClusterClick) {
+                            Icon(Icons.Default.Storage, contentDescription = "Gerenciar cluster")
                         }
                     }
                 },
@@ -302,7 +318,6 @@ fun GalleryScreen(
                             }
 
                         } else {
-
                             IconButton(
                                 onClick = { viewModel.generateMissingThumbnails() },
                                 enabled = uiState.batchProgress == null
@@ -797,7 +812,7 @@ private fun MediaGridItem(
             (media.type == "image" || media.type == "video")
         ) {
             AsyncImage(
-                model = "${ApiConfig.baseUrl}/thumbs/${media.thumbnail}",
+                model = "${media.serverUrl ?: ApiConfig.baseUrl}/thumbs/${media.thumbnail}",
                 contentDescription = media.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

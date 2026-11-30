@@ -6,6 +6,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.alexis.wirelessdrive.data.ClusterManager
 import dev.alexis.wirelessdrive.data.DiskUsageResponse
 import dev.alexis.wirelessdrive.data.GenerateThumbnailResponse
 import dev.alexis.wirelessdrive.data.Media
@@ -70,6 +71,7 @@ data class GalleryUiState(
 class GalleryViewModel(
     private val apiService: ApiService,
     private val sessionManager: SessionManager,
+    private val clusterManager: ClusterManager,
     private val application: Application
 ) : ViewModel() {
 
@@ -107,10 +109,10 @@ class GalleryViewModel(
                 )
             }
 
-            val response = apiService.generateThumbnail(id)
+            val response = apiForMedia(id).generateThumbnail(id)
 
             if (!response.isSuccessful) {
-                if (sessionManager.handleAuthFailure(response.code())) {
+                if (handleMediaAuthFailure(id, response.code())) {
                     throw CancellationException()
                 }
 
@@ -281,12 +283,12 @@ class GalleryViewModel(
     private suspend fun deleteThumbnailInternal(id: String): Boolean {
         return try {
 
-            val response = apiService.deleteThumbnail(id)
+            val response = apiForMedia(id).deleteThumbnail(id)
 
             if (response.isSuccessful) {
                 true
             } else {
-                if (!sessionManager.handleAuthFailure(response.code())) {
+                if (!handleMediaAuthFailure(id, response.code())) {
                     _uiState.update {
                         it.copy(errorMessage = "Erro ao deletar thumbnail")
                     }
@@ -366,12 +368,12 @@ class GalleryViewModel(
     private suspend fun deleteMediaInternal(id: String): Boolean {
         return try {
 
-            val response = apiService.deleteMedia(id)
+            val response = apiForMedia(id).deleteMedia(id)
 
             if (response.isSuccessful) {
                 true
             } else {
-                if (!sessionManager.handleAuthFailure(response.code())) {
+                if (!handleMediaAuthFailure(id, response.code())) {
                     _uiState.update {
                         it.copy(errorMessage = "Erro ao deletar arquivo")
                     }
@@ -451,7 +453,7 @@ class GalleryViewModel(
     fun updateMedia(id: String, title: String) {
         viewModelScope.launch {
             try {
-                val response = apiService.updateMedia(
+                val response = apiForMedia(id).updateMedia(
                     id = id,
                     request = dev.alexis.wirelessdrive.data.UpdateMediaRequest(
                         title = title
@@ -474,7 +476,7 @@ class GalleryViewModel(
                         state.copy(medias = newList)
                     }
                 } else {
-                    if (sessionManager.handleAuthFailure(response.code())) {
+                    if (handleMediaAuthFailure(id, response.code())) {
                         return@launch
                     }
                     _uiState.update {
@@ -499,10 +501,11 @@ class GalleryViewModel(
             }
 
             withContext(Dispatchers.IO) {
-                val streamUrlResponse = apiService.getMediaStreamUrl(media.id, type = "download")
+                val mediaApi = clusterManager.apiFor(media.serverId, apiService)
+                val streamUrlResponse = mediaApi.getMediaStreamUrl(media.id, type = "download")
 
                 if (!streamUrlResponse.isSuccessful) {
-                    if (sessionManager.handleAuthFailure(streamUrlResponse.code())) {
+                    if (handleMediaAuthFailure(media.id, streamUrlResponse.code())) {
                         throw CancellationException()
                     }
                     throw Exception("Erro HTTP ${streamUrlResponse.code()}")
@@ -511,10 +514,10 @@ class GalleryViewModel(
                 val downloadUrl = streamUrlResponse.body()?.url
                     ?: throw Exception("URL de download inválida")
 
-                val response = apiService.downloadFromUrl(downloadUrl)
+                val response = mediaApi.downloadFromUrl(downloadUrl)
 
                 if (!response.isSuccessful) {
-                    if (sessionManager.handleAuthFailure(response.code())) {
+                    if (handleMediaAuthFailure(media.id, response.code())) {
                         throw CancellationException()
                     }
                     throw Exception("Erro HTTP ${response.code()}")
@@ -659,18 +662,42 @@ class GalleryViewModel(
     fun loadDiskUsage() {
         viewModelScope.launch {
             try {
-                val response = apiService.getDiskUsage()
-
-                if (response.isSuccessful) {
-                    response.body()?.let { body ->
-                        _uiState.update {
-                            it.copy(diskUsage = body.toUiState())
-                        }
-                    }
-                } else {
-                    sessionManager.handleAuthFailure(response.code())
+                val masterResponse = apiService.getDiskUsage()
+                if (!masterResponse.isSuccessful) {
+                    if (sessionManager.handleAuthFailure(masterResponse.code())) return@launch
+                    throw IllegalStateException("Erro HTTP ${masterResponse.code()} ao consultar armazenamento")
                 }
-            } catch (e: Exception) { }
+                val usages = mutableListOf(masterResponse.body() ?: return@launch)
+                coroutineScope {
+                    clusterManager.getEnabledServers().map { server ->
+                        async {
+                            try {
+                                val response = clusterManager.apiFor(server.id, apiService).getDiskUsage()
+                                if (response.isSuccessful) response.body() else null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }.awaitAll().filterNotNullTo(usages)
+                }
+                val totalBytes = usages.sumOf { it.sizeBytes }
+                val usedBytes = usages.sumOf { it.usedBytes }
+                val aggregate = DiskUsageResponse(
+                    sizeBytes = totalBytes,
+                    usedBytes = usedBytes,
+                    availBytes = usages.sumOf { it.availBytes },
+                    usePercent = if (totalBytes > 0) ((usedBytes * 100.0) / totalBytes).toInt() else 0
+                )
+                _uiState.update { it.copy(diskUsage = aggregate.toUiState()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = "Não foi possível atualizar o armazenamento: ${e.message}")
+                }
+            }
         }
     }
 
@@ -702,24 +729,68 @@ class GalleryViewModel(
         val isFirstLoad = _uiState.value.medias.isEmpty()
         _uiState.update { it.copy(isLoading = isFirstLoad, isRefreshing = !isFirstLoad, errorMessage = null) }
         try {
-            val response = apiService.getMedias()
-            if (response.isSuccessful) {
-                val medias = response.body()?.medias.orEmpty()
-                    .sortedByDescending { OffsetDateTime.parse(it.createdAt).toInstant() }
-                _uiState.update { it.copy(medias = medias, isLoading = false, isRefreshing = false) }
-            } else {
-                if (sessionManager.handleAuthFailure(response.code())) {
+            val masterResponse = apiService.getMedias()
+            if (!masterResponse.isSuccessful) {
+                if (sessionManager.handleAuthFailure(masterResponse.code())) {
                     _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
                     return
                 }
-                _uiState.update {
-                    it.copy(isLoading = false, isRefreshing = false, errorMessage = "Erro ao carregar arquivos")
-                }
+                throw IllegalStateException("Erro HTTP ${masterResponse.code()}")
             }
+            val medias = masterResponse.body()?.medias.orEmpty()
+                .map { it.copy(serverId = ClusterManager.MASTER_ID) }
+                .toMutableList()
+            coroutineScope {
+                clusterManager.getEnabledServers().map { server ->
+                    async {
+                        try {
+                            val response = clusterManager.apiFor(server.id, apiService).getMedias()
+                            if (response.isSuccessful) {
+                                response.body()?.medias.orEmpty().map {
+                                    it.copy(serverId = server.id, serverUrl = server.address)
+                                }
+                            } else {
+                                emptyList()
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                }.awaitAll().forEach(medias::addAll)
+            }
+            val sortedMedias = medias
+                .distinctBy { it.id }
+                .sortedByDescending { OffsetDateTime.parse(it.createdAt).toInstant() }
+            _uiState.update {
+                it.copy(medias = sortedMedias, isLoading = false, isRefreshing = false)
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _uiState.update {
                 it.copy(isLoading = false, isRefreshing = false, errorMessage = "Erro ao conectar: ${e.message}")
             }
         }
+    }
+
+    private suspend fun apiForMedia(id: String): ApiService {
+        val serverId = _uiState.value.medias.firstOrNull { it.id == id }?.serverId
+        return clusterManager.apiFor(serverId, apiService)
+    }
+
+    private suspend fun handleMediaAuthFailure(id: String, code: Int): Boolean {
+        if (code != 401 && code != 403) return false
+        val serverId = _uiState.value.medias.firstOrNull { it.id == id }?.serverId
+            ?: ClusterManager.MASTER_ID
+        if (serverId == ClusterManager.MASTER_ID) {
+            return sessionManager.handleAuthFailure(code)
+        }
+        clusterManager.setStatus(serverId, "unauthorized")
+        _uiState.update {
+            it.copy(errorMessage = "Autenticação necessária no servidor ${serverId}")
+        }
+        return true
     }
 }

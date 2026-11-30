@@ -18,7 +18,10 @@ import kotlinx.coroutines.flow.asSharedFlow
  * app clears the token and lands the user back on login regardless of
  * which screen they were on.
  */
-class SessionManager(private val tokenManager: TokenManager) {
+class SessionManager(
+    private val tokenManager: TokenManager,
+    private val clusterManager: ClusterManager
+) {
 
     private val _sessionExpired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val sessionExpired: SharedFlow<Unit> = _sessionExpired.asSharedFlow()
@@ -34,6 +37,7 @@ class SessionManager(private val tokenManager: TokenManager) {
         if (responseCode != 401 && responseCode != 403) return false
 
         tokenManager.clearToken()
+        clusterManager.clear()
         _sessionExpired.emit(Unit)
         return true
     }
@@ -41,6 +45,7 @@ class SessionManager(private val tokenManager: TokenManager) {
     /** Explicit, user-initiated logout -- goes through the same signal. */
     suspend fun logout() {
         tokenManager.clearToken()
+        clusterManager.clear()
         _sessionExpired.emit(Unit)
     }
 }

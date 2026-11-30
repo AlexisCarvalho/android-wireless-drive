@@ -15,6 +15,8 @@ data class Media(
     @SerializedName("CreatedAt") val createdAt: String,
     @SerializedName("Thumbnail") val thumbnail: String?,
     @SerializedName("Filename") val filename: String?,
+    @Transient val serverId: String? = null,
+    @Transient val serverUrl: String? = null
 )
 
 data class MediaListResponse(
@@ -65,4 +67,19 @@ data class DiskUsageResponse(
     val usedBytes: Long,
     val availBytes: Long,
     val usePercent: Int
+)
+
+data class ClusterServerListResponse(
+    val servers: List<ClusterServerResponse>?
+)
+
+data class ClusterServerResponse(
+    @SerializedName(value = "ID", alternate = ["id"]) val id: String,
+    val name: String?,
+    val address: String
+)
+
+data class ClusterServerRequest(
+    val name: String,
+    val address: String
 )
